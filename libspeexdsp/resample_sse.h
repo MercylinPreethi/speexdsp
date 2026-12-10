@@ -85,18 +85,23 @@ static inline double inner_product_double(const float *a, const float *b, unsign
 {
    int i;
    double ret;
-   __m128d sum = _mm_setzero_pd();
+   __m128d sum;
+   __m128d sum0 = _mm_setzero_pd();
+   __m128d sum1 = _mm_setzero_pd();
+   __m128d sum2 = _mm_setzero_pd();
+   __m128d sum3 = _mm_setzero_pd();
    __m128 t;
    for (i=0;i<len;i+=8)
    {
       t = _mm_mul_ps(_mm_loadu_ps(a+i), _mm_loadu_ps(b+i));
-      sum = _mm_add_pd(sum, _mm_cvtps_pd(t));
-      sum = _mm_add_pd(sum, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
+      sum0 = _mm_add_pd(sum0, _mm_cvtps_pd(t));
+      sum1 = _mm_add_pd(sum1, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
 
       t = _mm_mul_ps(_mm_loadu_ps(a+i+4), _mm_loadu_ps(b+i+4));
-      sum = _mm_add_pd(sum, _mm_cvtps_pd(t));
-      sum = _mm_add_pd(sum, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
+      sum2 = _mm_add_pd(sum2, _mm_cvtps_pd(t));
+      sum3 = _mm_add_pd(sum3, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
    }
+   sum = _mm_add_pd(_mm_add_pd(sum0, sum1), _mm_add_pd(sum2, sum3));
    sum = _mm_add_sd(sum, _mm_unpackhi_pd(sum, sum));
    _mm_store_sd(&ret, sum);
    return ret;
@@ -109,6 +114,8 @@ static inline double interpolate_product_double(const float *a, const float *b, 
   __m128d sum;
   __m128d sum1 = _mm_setzero_pd();
   __m128d sum2 = _mm_setzero_pd();
+  __m128d sum3 = _mm_setzero_pd();
+  __m128d sum4 = _mm_setzero_pd();
   __m128 f = _mm_loadu_ps(frac);
   __m128d f1 = _mm_cvtps_pd(f);
   __m128d f2 = _mm_cvtps_pd(_mm_movehl_ps(f,f));
@@ -120,9 +127,11 @@ static inline double interpolate_product_double(const float *a, const float *b, 
     sum2 = _mm_add_pd(sum2, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
 
     t = _mm_mul_ps(_mm_load1_ps(a+i+1), _mm_loadu_ps(b+(i+1)*oversample));
-    sum1 = _mm_add_pd(sum1, _mm_cvtps_pd(t));
-    sum2 = _mm_add_pd(sum2, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
+    sum3 = _mm_add_pd(sum3, _mm_cvtps_pd(t));
+    sum4 = _mm_add_pd(sum4, _mm_cvtps_pd(_mm_movehl_ps(t, t)));
   }
+  sum1 = _mm_add_pd(sum1, sum3);
+  sum2 = _mm_add_pd(sum2, sum4);
   sum1 = _mm_mul_pd(f1, sum1);
   sum2 = _mm_mul_pd(f2, sum2);
   sum = _mm_add_pd(sum1, sum2);
