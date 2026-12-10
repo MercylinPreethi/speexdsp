@@ -445,17 +445,31 @@ static int resampler_basic_interpolate_single(SpeexResamplerState *st, spx_uint3
    const int int_advance = st->int_advance;
    const int frac_advance = st->frac_advance;
    const spx_uint32_t den_rate = st->den_rate;
+   const spx_uint32_t oversample = st->oversample;
+   /* offset and frac come from samp_frac_num*oversample divided by den_rate. Follow the
+      quotient and remainder instead of dividing for every sample; only when the product
+      cannot wrap, otherwise divide as before. */
+   const int track = den_rate <= UINT32_MAX/oversample;
+   spx_uint32_t cur_q = 0, cur_r = 0, add_q = 0, add_r = 0;
+   if (track)
+   {
+      cur_q = samp_frac_num*oversample/den_rate;
+      cur_r = samp_frac_num*oversample%den_rate;
+      add_q = (spx_uint32_t)frac_advance*oversample/den_rate;
+      add_r = (spx_uint32_t)frac_advance*oversample%den_rate;
+   }
    spx_word32_t sum;
 
    while (!(last_sample >= (spx_int32_t)*in_len || out_sample >= (spx_int32_t)*out_len))
    {
       const spx_word16_t *iptr = & in[last_sample];
 
-      const int offset = samp_frac_num*st->oversample/st->den_rate;
+      const int offset = track ? (int)cur_q : (int)(samp_frac_num*st->oversample/st->den_rate);
+      const spx_uint32_t rem = track ? cur_r : (samp_frac_num*st->oversample) % st->den_rate;
 #ifdef FIXED_POINT
-      const spx_word16_t frac = PDIV32(SHL32((samp_frac_num*st->oversample) % st->den_rate,15),st->den_rate);
+      const spx_word16_t frac = PDIV32(SHL32(rem,15),st->den_rate);
 #else
-      const spx_word16_t frac = ((float)((samp_frac_num*st->oversample) % st->den_rate))/st->den_rate;
+      const spx_word16_t frac = ((float)rem)/st->den_rate;
 #endif
       spx_word16_t interp[4];
 
@@ -483,10 +497,18 @@ static int resampler_basic_interpolate_single(SpeexResamplerState *st, spx_uint3
       out[out_stride * out_sample++] = sum;
       last_sample += int_advance;
       samp_frac_num += frac_advance;
+      cur_q += add_q;
+      cur_r += add_r;
+      if (cur_r >= den_rate)
+      {
+         cur_r -= den_rate;
+         cur_q++;
+      }
       if (samp_frac_num >= den_rate)
       {
          samp_frac_num -= den_rate;
          last_sample++;
+         cur_q -= oversample;
       }
    }
 
@@ -508,17 +530,31 @@ static int resampler_basic_interpolate_double(SpeexResamplerState *st, spx_uint3
    const int int_advance = st->int_advance;
    const int frac_advance = st->frac_advance;
    const spx_uint32_t den_rate = st->den_rate;
+   const spx_uint32_t oversample = st->oversample;
+   /* offset and frac come from samp_frac_num*oversample divided by den_rate. Follow the
+      quotient and remainder instead of dividing for every sample; only when the product
+      cannot wrap, otherwise divide as before. */
+   const int track = den_rate <= UINT32_MAX/oversample;
+   spx_uint32_t cur_q = 0, cur_r = 0, add_q = 0, add_r = 0;
+   if (track)
+   {
+      cur_q = samp_frac_num*oversample/den_rate;
+      cur_r = samp_frac_num*oversample%den_rate;
+      add_q = (spx_uint32_t)frac_advance*oversample/den_rate;
+      add_r = (spx_uint32_t)frac_advance*oversample%den_rate;
+   }
    spx_word32_t sum;
 
    while (!(last_sample >= (spx_int32_t)*in_len || out_sample >= (spx_int32_t)*out_len))
    {
       const spx_word16_t *iptr = & in[last_sample];
 
-      const int offset = samp_frac_num*st->oversample/st->den_rate;
+      const int offset = track ? (int)cur_q : (int)(samp_frac_num*st->oversample/st->den_rate);
+      const spx_uint32_t rem = track ? cur_r : (samp_frac_num*st->oversample) % st->den_rate;
 #ifdef FIXED_POINT
-      const spx_word16_t frac = PDIV32(SHL32((samp_frac_num*st->oversample) % st->den_rate,15),st->den_rate);
+      const spx_word16_t frac = PDIV32(SHL32(rem,15),st->den_rate);
 #else
-      const spx_word16_t frac = ((float)((samp_frac_num*st->oversample) % st->den_rate))/st->den_rate;
+      const spx_word16_t frac = ((float)rem)/st->den_rate;
 #endif
       spx_word16_t interp[4];
 
@@ -545,10 +581,18 @@ static int resampler_basic_interpolate_double(SpeexResamplerState *st, spx_uint3
       out[out_stride * out_sample++] = PSHR32(sum,15);
       last_sample += int_advance;
       samp_frac_num += frac_advance;
+      cur_q += add_q;
+      cur_r += add_r;
+      if (cur_r >= den_rate)
+      {
+         cur_r -= den_rate;
+         cur_q++;
+      }
       if (samp_frac_num >= den_rate)
       {
          samp_frac_num -= den_rate;
          last_sample++;
+         cur_q -= oversample;
       }
    }
 
