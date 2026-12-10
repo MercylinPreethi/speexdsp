@@ -36,6 +36,84 @@
 
 #include <xmmintrin.h>
 
+#if (defined(__clang__) || defined(__GNUC__)) && defined(__x86_64__)
+#define SPEEX_RESAMPLE_AVX2
+#include <immintrin.h>
+#include <cpuid.h>
+
+/* AVX2 is only used after checking CPUID and the OS support for the YMM state. */
+static int speex_resample_has_avx2(void)
+{
+   static int cached = -1;
+   if (cached < 0)
+   {
+      unsigned int a, b, c, d;
+      int ok = 0;
+      if (__get_cpuid(1, &a, &b, &c, &d) && (c & (1u<<27)) && (c & (1u<<28)))
+      {
+         unsigned int lo, hi;
+         __asm__ volatile ("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+         if ((lo & 6) == 6 && __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & (1u<<5)))
+            ok = 1;
+      }
+      cached = ok;
+   }
+   return cached;
+}
+
+__attribute__((target("avx2")))
+static float inner_product_single_avx2(const float *a, const float *b, unsigned int len)
+{
+   unsigned int i;
+   float ret;
+   __m256 s0 = _mm256_setzero_ps();
+   __m256 s1 = _mm256_setzero_ps();
+   __m128 sum;
+   for (i=0;i+16<=len;i+=16)
+   {
+      s0 = _mm256_add_ps(s0, _mm256_mul_ps(_mm256_loadu_ps(a+i), _mm256_loadu_ps(b+i)));
+      s1 = _mm256_add_ps(s1, _mm256_mul_ps(_mm256_loadu_ps(a+i+8), _mm256_loadu_ps(b+i+8)));
+   }
+   if (i < len)
+      s0 = _mm256_add_ps(s0, _mm256_mul_ps(_mm256_loadu_ps(a+i), _mm256_loadu_ps(b+i)));
+   s0 = _mm256_add_ps(s0, s1);
+   sum = _mm_add_ps(_mm256_castps256_ps128(s0), _mm256_extractf128_ps(s0, 1));
+   sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
+   sum = _mm_add_ss(sum, _mm_shuffle_ps(sum, sum, 0x55));
+   _mm_store_ss(&ret, sum);
+   _mm256_zeroupper();
+   return ret;
+}
+
+__attribute__((target("avx2")))
+static float interpolate_product_single_avx2(const float *a, const float *b, unsigned int len, const spx_uint32_t oversample, float *frac)
+{
+   unsigned int i;
+   float ret;
+   __m256 s0 = _mm256_setzero_ps();
+   __m256 s1 = _mm256_setzero_ps();
+   __m128 f = _mm_loadu_ps(frac);
+   __m128 sum;
+   for (i=0;i<len;i+=4)
+   {
+      __m256 c0 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_load1_ps(a+i)), _mm_load1_ps(a+i+1), 1);
+      __m256 t0 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(b+i*oversample)), _mm_loadu_ps(b+(i+1)*oversample), 1);
+      __m256 c1 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_load1_ps(a+i+2)), _mm_load1_ps(a+i+3), 1);
+      __m256 t1 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(b+(i+2)*oversample)), _mm_loadu_ps(b+(i+3)*oversample), 1);
+      s0 = _mm256_add_ps(s0, _mm256_mul_ps(c0, t0));
+      s1 = _mm256_add_ps(s1, _mm256_mul_ps(c1, t1));
+   }
+   s0 = _mm256_add_ps(s0, s1);
+   sum = _mm_add_ps(_mm256_castps256_ps128(s0), _mm256_extractf128_ps(s0, 1));
+   sum = _mm_mul_ps(f, sum);
+   sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
+   sum = _mm_add_ss(sum, _mm_shuffle_ps(sum, sum, 0x55));
+   _mm_store_ss(&ret, sum);
+   _mm256_zeroupper();
+   return ret;
+}
+#endif
+
 #define OVERRIDE_INNER_PRODUCT_SINGLE
 static inline float inner_product_single(const float *a, const float *b, unsigned int len)
 {
@@ -44,6 +122,10 @@ static inline float inner_product_single(const float *a, const float *b, unsigne
    __m128 sum;
    __m128 sum0 = _mm_setzero_ps();
    __m128 sum1 = _mm_setzero_ps();
+#ifdef SPEEX_RESAMPLE_AVX2
+   if (speex_resample_has_avx2())
+      return inner_product_single_avx2(a, b, len);
+#endif
    for (i=0;i<len;i+=8)
    {
       sum0 = _mm_add_ps(sum0, _mm_mul_ps(_mm_loadu_ps(a+i), _mm_loadu_ps(b+i)));
@@ -64,6 +146,10 @@ static inline float interpolate_product_single(const float *a, const float *b, u
   __m128 sum0 = _mm_setzero_ps();
   __m128 sum1 = _mm_setzero_ps();
   __m128 f = _mm_loadu_ps(frac);
+#ifdef SPEEX_RESAMPLE_AVX2
+  if (speex_resample_has_avx2())
+     return interpolate_product_single_avx2(a, b, len, oversample, frac);
+#endif
   for(i=0;i<len;i+=2)
   {
     sum0 = _mm_add_ps(sum0, _mm_mul_ps(_mm_load1_ps(a+i), _mm_loadu_ps(b+i*oversample)));
