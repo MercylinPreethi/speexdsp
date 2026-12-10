@@ -138,6 +138,7 @@ struct SpeexResamplerState_ {
 
    spx_word16_t *mem;
    spx_word16_t *sinc_table;
+   void *sinc_table_raw;
    spx_uint32_t sinc_table_length;
    resampler_basic_func resampler_ptr;
 
@@ -658,11 +659,14 @@ static int update_filter(SpeexResamplerState *st)
    }
    if (st->sinc_table_length < min_sinc_table_length)
    {
-      spx_word16_t *sinc_table = (spx_word16_t *)speex_realloc(st->sinc_table,min_sinc_table_length*sizeof(spx_word16_t));
-      if (!sinc_table)
+      /* Keep the table 64-byte aligned so every filter row starts on a cache line */
+      void *raw = speex_alloc(min_sinc_table_length*sizeof(spx_word16_t)+63);
+      if (!raw)
          goto fail;
 
-      st->sinc_table = sinc_table;
+      speex_free(st->sinc_table_raw);
+      st->sinc_table_raw = raw;
+      st->sinc_table = (spx_word16_t *)(((size_t)raw+63)&~(size_t)63);
       st->sinc_table_length = min_sinc_table_length;
    }
    if (use_direct)
@@ -871,7 +875,7 @@ fail:
 EXPORT void speex_resampler_destroy(SpeexResamplerState *st)
 {
    speex_free(st->mem);
-   speex_free(st->sinc_table);
+   speex_free(st->sinc_table_raw);
    speex_free(st->last_sample);
    speex_free(st->magic_samples);
    speex_free(st->samp_frac_num);
